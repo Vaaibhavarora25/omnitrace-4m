@@ -215,11 +215,13 @@ def build_scenario_bundle(scenario_id: str, scale: str = "demo_200k") -> CrashSc
     spec = next((s for s in SCENARIO_SPECS if s.scenario_id == scenario_id), None)
     if spec is None:
         raise ValueError(f"Unknown scenario_id: {scenario_id}")
-    if scale not in ("demo_200k", "full_4m"):
+    if scale not in ("demo_200k", "scale_1m", "full_4m"):
         raise ValueError(f"Unsupported scale: {scale}")
 
     if scale == "demo_200k":
         filler_per_gap = 35
+    elif scale == "scale_1m":
+        filler_per_gap = 2550
     else:
         # ~130 chars per line -> ~5400 lines per gap * 3 gaps ~= 2.1M chars
         filler_per_gap = 5500

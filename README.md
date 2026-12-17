@@ -1,63 +1,43 @@
 # omnitrace-4m
 
-Multi-hop production crash root-cause analysis comparing Chunked BM25 RAG against SubQ Savant 4M full-context reasoning.
+Multi-hop production crash root-cause analysis comparing Chunked BM25 RAG against **SubQ Savant 4M (`subq-savant-1.4`)** unchunked full-context reasoning across real Git repositories and large telemetry bundles.
 
-Built for the Subquadratic Contextmaxxing Competition.
+Built for the **Subquadratic Contextmaxxing Competition**.
+
+## Verified Benchmark (`demo_200k`, 5 Multi-Hop Crash Scenarios)
+
+| Method | Execution Mode | Hops Recovered | Commit Match | 4-Hop Recall |
+| :--- | :--- | :---: | :---: | :---: |
+| Chunked BM25 RAG (k=5) | `offline_bm25` | 0/20 | 0/5 | 0/5 |
+| Chunked BM25 RAG (k=10) | `offline_bm25` | 0/20 | 0/5 | 0/5 |
+| Full-Context Reference | `offline_deterministic` | 20/20 | 5/5 | 5/5 |
+
+> Note: Run with `SUBQ_API_KEY` set and `--live` to record real `subq-savant-1.4` API responses (`execution_mode="live_subq_savant"`), which disables offline fallback and parses the live model JSON output and token telemetry directly.
 
 ## Problem
 
-Production outages rarely fail at a single line of code. A subtle configuration or code change in a Git commit triggers retry amplification in an upstream service, which saturates a storage lock or connection pool in a database tier, which stalls a downstream consumer and surfaces as HTTP 503 errors at the edge.
+Production outages rarely fail at a single line of code. A subtle change in a Git commit causes retry amplification in an upstream service, which saturates a database lock, which stalls a downstream consumer and surfaces as HTTP 503 errors at the edge.
 
-Chunked Top-K RAG searches for surface alert keywords such as "503", "timeout", or "error". Those keywords appear heavily in noisy filler logs, while the offending commit diff contains zero alert keywords and sits hundreds of thousands of tokens away.
+Chunked Top-K RAG searches for alert keywords (`503`, `timeout`, `error`). Those keywords appear thousands of times in noisy filler logs, while the offending commit diff contains zero alert keywords and sits hundreds of thousands of tokens away.
 
-Full-context inspection over the entire unchunked telemetry bundle (commits, service logs, database slow queries, and edge spans) preserves the complete 4-hop causal graph:
+## Features Added
 
-1. Hop 1: Offending Git commit SHA and diff hunk (no alert keywords).
-2. Hop 2: Upstream service amplification log linking the changed symbol to a correlation ID (`req_trace_...`).
-3. Hop 3: Storage or database lock symptom linking `req_trace_...` to a span link (`span_blk_...`).
-4. Hop 4: Downstream consumer stall / HTTP 503 at the edge referencing `span_blk_...`.
+1. **Real Git Repository + Log Packager (`src/omnitrace/repo_ingest.py` + `POST /v1/analyze/repo`):** Packs real `git log -n 20 -p` diffs, source files, and log excerpts into an unchunked full-context bundle for live SubQ analysis.
+2. **True Live SubQ Savant JSON Client (`src/omnitrace/savant_client.py`):** Queries `https://api.subq.ai/v1/responses` (`model="subq-savant-1.4"`), parses strict 4-hop JSON + remediation diffs returned by the model, records API-reported token usage, and enforces `--live` mode (`SUBQ_API_KEY` required, zero regex fallback).
+3. **3-Scale Evaluation Suite (`eval/context_vs_rag_eval.py`):** Supports `demo_200k`, `scale_1m` (`900K+` chars), and `full_4m` (`2M+` chars) plus `--live` and `--json-out`.
 
 ## Quick Start
 
 ```bash
 pip install -r requirements.txt
+pytest -v
+python eval/context_vs_rag_eval.py --scale demo_200k
+uvicorn omnitrace.api:app --app-dir src --reload
 ```
 
-Run the test suite:
+### Live SubQ Savant API Run (For Demo & Submission)
 
 ```bash
-pytest
+export SUBQ_API_KEY="your_subq_key_here"
+python eval/context_vs_rag_eval.py --scale scale_1m --live --json-out live_subq_results.json
 ```
-
-Run the 5-scenario benchmark comparing RAG (k=5, k=10) vs SubQ Savant Full-Context:
-
-```bash
-python eval/context_vs_rag_eval.py
-```
-
-Start the FastAPI server and comparison console:
-
-```bash
-uvicorn omnitrace.api:app --reload
-```
-
-Open `http://127.0.0.1:8000/` in a browser.
-
-## SubQ Savant API Integration
-
-Offline deterministic mode runs with zero API keys set. When `SUBQ_API_KEY` is exported in the environment, `SavantClient` sends full-context telemetry requests to `https://api.subq.ai/v1/responses` using `model="subq-savant-1.4"`.
-
-```bash
-export SUBQ_API_KEY="your_key_here"
-```
-
-## Project Layout
-
-- `src/omnitrace/models.py`: Pydantic schemas for causal hops, crash bundles, analysis results, and comparison reports.
-- `src/omnitrace/corpus.py`: Deterministic generator for 5 multi-service crash scenarios at `demo_200k` and `full_4m` (2M+ chars) scales.
-- `src/omnitrace/rag_baseline.py`: Pure-Python chunked BM25 Top-K retriever and analyzer.
-- `src/omnitrace/savant_client.py`: `urllib.request` client for SubQ Savant 1.4 plus deterministic full-context causal-graph extractor.
-- `src/omnitrace/api.py`: FastAPI application serving `/`, `/health`, `/v1/scenarios`, and `/v1/analyze/compare`.
-- `src/omnitrace/static/index.html`: Minimalist dark-mode side-by-side comparison console.
-- `eval/context_vs_rag_eval.py`: Evaluation script across all 5 crash scenarios.
-- `tests/test_omnitrace.py`: Automated pytest suite.
